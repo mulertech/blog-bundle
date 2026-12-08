@@ -26,7 +26,7 @@
         "ext-gd": "*",
         "doctrine/dbal": "^4.0",
         "doctrine/orm": "^3.7",
-        "league/commonmark": "^2.0",
+        "league/commonmark": "^2.10.11",
         "mulertech/file-bundle": "^2.0",
         "mulertech/seo-bundle": "^1.7",
         "symfony/asset": "^8.0",

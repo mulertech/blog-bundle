@@ -7,6 +7,7 @@ namespace MulerTech\BlogBundle\Tests;
 use Symfony\Component\Clock\MockClock;
 use Doctrine\Common\EventManager;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Schema\Schema;
 use Doctrine\ORM\Configuration;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\Events;
@@ -41,6 +42,10 @@ abstract class DatabaseTestCase extends TestCase
         $this->clock = new MockClock('2026-07-01 12:00');
 
         $configuration = new Configuration();
+        // Available from ORM 3.8 with DBAL 4.5, above the lowest versions the bundle accepts.
+        if (method_exists($configuration, 'setUseSchemaEditorApi') && method_exists(Schema::class, 'edit')) {
+            $configuration->setUseSchemaEditorApi(true);
+        }
         $configuration->setMetadataDriverImpl(new AttributeDriver([
             \dirname(new \ReflectionClass(AbstractBlogPost::class)->getFileName() ?: ''),
             __DIR__.'/Fixtures/Entity',

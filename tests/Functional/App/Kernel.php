@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MulerTech\BlogBundle\Tests\Functional\App;
 
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
+use Doctrine\DBAL\Schema\Schema;
+use Doctrine\ORM\Configuration;
 use MulerTech\BlogBundle\MulerTechBlogBundle;
 use MulerTech\BlogBundle\Tests\Functional\App\Entity\Article;
 use MulerTech\BlogBundle\Tests\Functional\App\Entity\Document;
@@ -19,6 +21,8 @@ use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
 use Symfony\Bundle\FrameworkBundle\Kernel\MicroKernelTrait;
 use Symfony\Bundle\SecurityBundle\SecurityBundle;
 use Symfony\Bundle\TwigBundle\TwigBundle;
+use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
 use Symfony\Component\HttpKernel\Kernel as BaseKernel;
 use Symfony\Component\HttpKernel\Log\Logger;
@@ -28,9 +32,24 @@ use Twig\Extra\TwigExtraBundle\TwigExtraBundle;
 /**
  * A site with nothing but the blog, set up the way the README tells a site to.
  */
-final class Kernel extends BaseKernel
+final class Kernel extends BaseKernel implements CompilerPassInterface
 {
     use MicroKernelTrait;
+
+    /**
+     * Doctrine ORM 4 only builds schemas through the schema editor API, and DoctrineBundle has no
+     * configuration key to enable it. The API needs ORM 3.8 with DBAL 4.5, above the lowest
+     * versions the bundle accepts.
+     */
+    public function process(ContainerBuilder $container): void
+    {
+        if (!method_exists(Configuration::class, 'setUseSchemaEditorApi') || !method_exists(Schema::class, 'edit')) {
+            return;
+        }
+
+        $container->getDefinition('doctrine.orm.default_configuration')
+            ->addMethodCall('setUseSchemaEditorApi', [true]);
+    }
 
     public function registerBundles(): iterable
     {
