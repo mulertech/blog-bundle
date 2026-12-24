@@ -1,5 +1,9 @@
 # Release notes for blog-bundle
 
+## v2.2.1 - 2026-12-24
+
+A WebP image attached to an article no longer keeps its metadata, which tell where a photo was taken: one carrying EXIF or XMP data is encoded again without them. Other WebP images within the maximum width are still stored as sent.
+
 ## v2.2.0 - 2026-12-24
 
 Covers and attached images are converted by the WebpConverter of mulertech/file-bundle 2.1.
@@ -50,14 +54,19 @@ No change for a site whose user implements `FileUploaderInterface`.
 ### What's new
 
 - **English labels**: `MulerTechBlogBundle.en.yaml` and `validators.en.yaml`, with exactly the keys of the French files. A test holds both languages to the same keys, so a site keeping its own labels in parity keeps it with the bundle's.
+  
 - **Linking the versions of an article** in the admin, on a site declaring several `locales`:
+  
   - "Translation of" in the form of an article, of a category and of a tag: the version in another language this one translates. A group holds one version per language, and an article whose language is already written in it is refused, naming that version. "None" takes the article out of its group.
   - the lists show, for each article and each term, its other versions, each a link to it, and "Translate into" for each language still missing, which opens a new one already linked (`?translation_of=<id>&locale=<locale>`).
   - `setTranslationOf(null)`, on an article or a term, takes it out of its group.
   
 - **`mulertech_blog_language_urls(post, translations)`**: the address of the article in each language of the site, its version in that language or else the list of that language, for the site's language switcher.
+  
 - **`after_form` block** in `admin/edit.html.twig`, below the attached files of a saved article: a site puts there what it manages for an article besides its fields, an album or a map, without copying the page.
+  
 - The README gains a "Multilingual site" section: routes under `/{_locale}`, linked versions, language switcher, `hreflang`.
+  
 
 ### Upgrading
 
@@ -121,6 +130,7 @@ The excerpt and the AI label can be turned off, for a blog whose articles are al
   mulertech_blog:
       excerpt: false
       ai_label: false
+  
   
   
   
