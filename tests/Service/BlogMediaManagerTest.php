@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MulerTech\BlogBundle\Tests\Service;
 
 use MulerTech\BlogBundle\Service\BlogMediaManager;
+use MulerTech\FileBundle\Image\WebpConverter;
 use MulerTech\BlogBundle\Storage\BlogFileTarget;
 use MulerTech\BlogBundle\Tests\DatabaseTestCase;
 use MulerTech\BlogBundle\Tests\Fixtures\AdminUser;
@@ -100,7 +101,7 @@ final class BlogMediaManagerTest extends DatabaseTestCase
     {
         $this->tokenStorage->setToken(new UsernamePasswordToken(new InMemoryUser('admin', null, ['ROLE_ADMIN']), 'main', ['ROLE_ADMIN']));
         $site = new AdminUser();
-        $manager = new BlogMediaManager($this->fileManager, $this->tokenStorage, $this->entityManager, $site);
+        $manager = new BlogMediaManager($this->fileManager, $this->tokenStorage, $this->entityManager, new WebpConverter(), $site);
         $post = $this->post('Article');
 
         $manager->setCover($post, $this->png('a.png', 1200, 675));
@@ -307,7 +308,7 @@ final class BlogMediaManagerTest extends DatabaseTestCase
 
     private function manager(): BlogMediaManager
     {
-        return new BlogMediaManager($this->fileManager, $this->tokenStorage, $this->entityManager);
+        return new BlogMediaManager($this->fileManager, $this->tokenStorage, $this->entityManager, new WebpConverter());
     }
 
     /**

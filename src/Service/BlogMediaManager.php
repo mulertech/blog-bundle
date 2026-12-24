@@ -9,6 +9,8 @@ use MulerTech\BlogBundle\Entity\AbstractBlogPost;
 use MulerTech\BlogBundle\Exception\ImageUnreadable;
 use MulerTech\BlogBundle\Storage\BlogFileTarget;
 use MulerTech\FileBundle\Exception\FileRejected;
+use MulerTech\FileBundle\Exception\ImageUnreadable as NotDecodable;
+use MulerTech\FileBundle\Image\WebpConverter;
 use MulerTech\FileBundle\Model\FileInterface;
 use MulerTech\FileBundle\Model\FileUploaderInterface;
 use MulerTech\FileBundle\Service\FileManagerInterface;
@@ -28,8 +30,6 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
  */
 final readonly class BlogMediaManager
 {
-    private const int WEBP_QUALITY = 85;
-
     /**
      * Twice the width of the article column, so an inserted image stays sharp on a high
      * density screen while a photo straight from a phone, 4000 px wide and several
@@ -47,6 +47,7 @@ final readonly class BlogMediaManager
         private FileManagerInterface $fileManager,
         private TokenStorageInterface $tokenStorage,
         private EntityManagerInterface $entityManager,
+        private WebpConverter $webpConverter,
         private ?FileUploaderInterface $configuredUploader = null,
     ) {
     }
@@ -60,7 +61,7 @@ final readonly class BlogMediaManager
         $previous = $post->getFeaturedImage();
         $target = BlogFileTarget::cover($post);
         $uploader = $this->uploader($uploader);
-        $webp = $this->toWebp($image);
+        $webp = $this->coverAsWebp($image);
 
         try {
             $post->setFeaturedImage($this->fileManager->upload($webp, $uploader, $target, true));
@@ -160,98 +161,34 @@ final readonly class BlogMediaManager
         return $user;
     }
 
-    private function toWebp(UploadedFile $image): UploadedFile
+    private function coverAsWebp(UploadedFile $image): UploadedFile
     {
-        $contents = $image->getContent();
-        $bitmap = '' === $contents ? false : @imagecreatefromstring($contents);
-
-        if (false === $bitmap) {
-            throw new ImageUnreadable(sprintf('The cover "%s" cannot be read as an image.', $image->getClientOriginalName()));
+        try {
+            return $this->webpConverter->convert($image);
+        } catch (NotDecodable $exception) {
+            throw new ImageUnreadable(sprintf('The cover "%s" cannot be read as an image.', $image->getClientOriginalName()), previous: $exception);
         }
-
-        return $this->encodeWebp($bitmap, $image->getClientOriginalName());
     }
 
     private function attachedImageAsWebp(UploadedFile $file): ?UploadedFile
     {
         $type = $file->getMimeType();
 
-        if (!\in_array($type, self::CONVERTED_IMAGE_TYPES, true)) {
+        if (!\in_array($type, self::CONVERTED_IMAGE_TYPES, true) || $this->isWebpWithinTheWidth($file, $type)) {
             return null;
         }
 
-        $contents = $file->getContent();
-        $bitmap = '' === $contents ? false : @imagecreatefromstring($contents);
-
-        if (false === $bitmap) {
-            throw new ImageUnreadable(sprintf('The image "%s" cannot be decoded as %s.', $file->getClientOriginalName(), $type));
+        try {
+            return $this->webpConverter->convert($file, self::ATTACHED_IMAGE_MAX_WIDTH);
+        } catch (NotDecodable $exception) {
+            throw new ImageUnreadable($exception->getMessage(), previous: $exception);
         }
-
-        $upright = 'image/jpeg' === $type ? $this->upright($bitmap, $file->getPathname()) : $bitmap;
-
-        if ('image/webp' === $type && imagesx($upright) <= self::ATTACHED_IMAGE_MAX_WIDTH) {
-            return null;
-        }
-
-        if (imagesx($upright) > self::ATTACHED_IMAGE_MAX_WIDTH) {
-            imagealphablending($upright, false);
-            $scaled = imagescale($upright, self::ATTACHED_IMAGE_MAX_WIDTH);
-
-            // Reached only when GD runs out of memory for the scaled copy.
-            if (false === $scaled) {
-                throw new \RuntimeException(sprintf('The image "%s" could not be scaled down to %d px.', $file->getClientOriginalName(), self::ATTACHED_IMAGE_MAX_WIDTH));
-            }
-
-            $upright = $scaled;
-        }
-
-        return $this->encodeWebp($upright, $file->getClientOriginalName());
     }
 
-    /**
-     * A phone stores a photo as the sensor saw it and records how to turn it in its EXIF
-     * orientation; GD ignores that record, and the WebP, which carries none, would show
-     * the photo on its side.
-     */
-    private function upright(\GdImage $bitmap, string $path): \GdImage
+    private function isWebpWithinTheWidth(UploadedFile $file, string $type): bool
     {
-        $exif = @exif_read_data($path);
-        $orientation = \is_array($exif) && \is_int($exif['Orientation'] ?? null) ? $exif['Orientation'] : 1;
+        $size = 'image/webp' === $type ? @getimagesize($file->getPathname()) : false;
 
-        $rotated = match ($orientation) {
-            3 => imagerotate($bitmap, 180, 0),
-            5, 6 => imagerotate($bitmap, -90, 0),
-            7, 8 => imagerotate($bitmap, 90, 0),
-            default => $bitmap,
-        };
-
-        // Reached only when GD runs out of memory for the turned copy.
-        if (false === $rotated) {
-            throw new \RuntimeException(sprintf('The image at %s could not be turned upright (EXIF orientation %d).', $path, $orientation));
-        }
-
-        match ($orientation) {
-            2, 5, 7 => imageflip($rotated, \IMG_FLIP_HORIZONTAL),
-            4 => imageflip($rotated, \IMG_FLIP_VERTICAL),
-            default => null,
-        };
-
-        return $rotated;
-    }
-
-    private function encodeWebp(\GdImage $bitmap, string $clientName): UploadedFile
-    {
-        imagepalettetotruecolor($bitmap);
-        imagesavealpha($bitmap, true);
-        $path = tempnam(sys_get_temp_dir(), 'mulertech_blog_image_');
-
-        // Reached only with a temporary directory full or not writable.
-        if (false === $path || !imagewebp($bitmap, $path, self::WEBP_QUALITY)) {
-            throw new \RuntimeException(sprintf('The image "%s" could not be encoded as WebP in %s.', $clientName, sys_get_temp_dir()));
-        }
-
-        // `test` lets the file manager accept a file that did not arrive through an HTTP
-        // upload, which this one, written just above, never did.
-        return new UploadedFile($path, pathinfo($clientName, \PATHINFO_FILENAME).'.webp', 'image/webp', test: true);
+        return false !== $size && $size[0] <= self::ATTACHED_IMAGE_MAX_WIDTH;
     }
 }

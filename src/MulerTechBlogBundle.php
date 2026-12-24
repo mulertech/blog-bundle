@@ -27,6 +27,7 @@ use MulerTech\BlogBundle\Service\SlugGenerator;
 use MulerTech\BlogBundle\Service\ViewCounter;
 use MulerTech\BlogBundle\Twig\BlogExtension;
 use MulerTech\CspBundle\CspNonceGenerator;
+use MulerTech\FileBundle\Image\WebpConverter;
 use MulerTech\FileBundle\Model\FileUploaderInterface;
 use MulerTech\FileBundle\Service\FileManagerInterface;
 use MulerTech\SeoBundle\Service\MetaTagService;
@@ -250,6 +251,7 @@ final class MulerTechBlogBundle extends AbstractBundle
                 '$fileManager' => new Reference(FileManagerInterface::class),
                 '$tokenStorage' => new Reference('security.token_storage'),
                 '$entityManager' => new Reference('doctrine.orm.entity_manager'),
+                '$webpConverter' => new Reference(WebpConverter::class),
                 '$configuredUploader' => \is_string($config['uploader']) ? new Reference($config['uploader']) : null,
             ]);
         $services->alias(BlogMediaManager::class, 'mulertech_blog.media_manager');

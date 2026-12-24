@@ -7,6 +7,7 @@ namespace MulerTech\BlogBundle\Tests\Controller;
 use MulerTech\BlogBundle\Controller\BlogAdminController;
 use MulerTech\BlogBundle\Form\BlogPostType;
 use MulerTech\BlogBundle\Service\BlogMediaManager;
+use MulerTech\FileBundle\Image\WebpConverter;
 use MulerTech\BlogBundle\Service\BlogPostPublisher;
 use MulerTech\BlogBundle\Service\SlugGenerator;
 use MulerTech\BlogBundle\Tests\Fixtures\AdminUser;
@@ -770,7 +771,7 @@ final class BlogAdminControllerTest extends AdminPageTestCase
         $tokenStorage = new TokenStorage();
         $tokenStorage->setToken(new UsernamePasswordToken(new AdminUser(), 'main', ['ROLE_ADMIN']));
 
-        return new BlogMediaManager($this->fileManager, $tokenStorage, $this->entityManager);
+        return new BlogMediaManager($this->fileManager, $tokenStorage, $this->entityManager, new WebpConverter());
     }
 
     /**
