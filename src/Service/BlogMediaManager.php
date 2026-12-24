@@ -91,7 +91,8 @@ final readonly class BlogMediaManager
 
     /**
      * A JPEG or PNG image is stored as WebP, turned upright and brought down to
-     * ATTACHED_IMAGE_MAX_WIDTH; a WebP already within that width is kept as sent.
+     * ATTACHED_IMAGE_MAX_WIDTH; a WebP already within that width and without metadata is kept as
+     * sent.
      *
      * @throws ImageUnreadable when an image cannot be decoded, naming the file
      * @throws FileRejected    when the file is too large or of a type not allowed
@@ -174,7 +175,7 @@ final readonly class BlogMediaManager
     {
         $type = $file->getMimeType();
 
-        if (!\in_array($type, self::CONVERTED_IMAGE_TYPES, true) || $this->isWebpWithinTheWidth($file, $type)) {
+        if (!\in_array($type, self::CONVERTED_IMAGE_TYPES, true) || $this->isPublishableWebp($file, $type)) {
             return null;
         }
 
@@ -185,10 +186,21 @@ final readonly class BlogMediaManager
         }
     }
 
-    private function isWebpWithinTheWidth(UploadedFile $file, string $type): bool
+    /**
+     * Encoding a WebP again costs quality, so one that needs nothing is left alone.
+     */
+    private function isPublishableWebp(UploadedFile $file, string $type): bool
     {
         $size = 'image/webp' === $type ? @getimagesize($file->getPathname()) : false;
 
-        return false !== $size && $size[0] <= self::ATTACHED_IMAGE_MAX_WIDTH;
+        if (false === $size || $size[0] > self::ATTACHED_IMAGE_MAX_WIDTH) {
+            return false;
+        }
+
+        // The names of the two chunks a WebP keeps its metadata in, the place of a photo included.
+        // Met by chance among the pixels, they only cost a conversion.
+        $contents = $file->getContent();
+
+        return !str_contains($contents, 'EXIF') && !str_contains($contents, 'XMP ');
     }
 }

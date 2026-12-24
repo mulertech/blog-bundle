@@ -12,6 +12,7 @@ use MulerTech\BlogBundle\Tests\Fixtures\AdminUser;
 use MulerTech\BlogBundle\Tests\Fixtures\Entity\File;
 use MulerTech\BlogBundle\Tests\Fixtures\InMemoryFileManager;
 use MulerTech\BlogBundle\Exception\ImageUnreadable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\Security\Core\Authentication\Token\NullToken;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
@@ -245,6 +246,31 @@ final class BlogMediaManagerTest extends DatabaseTestCase
 
         self::assertSame('léger.webp', $file->getFilename());
         self::assertSame($hash, md5_file($this->fileManager->getAbsolutePath($file)));
+    }
+
+    /**
+     * A phone writes in a photo where it was taken, whatever the format it exports.
+     */
+    #[DataProvider('metadataChunks')]
+    public function testAWebpCarryingMetadataIsStoredWithoutThem(string $chunk): void
+    {
+        $sent = $this->webp('photo.webp', 80, 40);
+        $contents = $sent->getContent().$chunk.pack('V', 8).'position';
+        file_put_contents($sent->getPathname(), substr_replace($contents, pack('V', \strlen($contents) - 8), 4, 4));
+
+        $file = $this->manager()->attach($this->post('Photo'), $sent);
+
+        self::assertSame([80, 40], $this->dimensions($file));
+        self::assertStringNotContainsString('position', (string) file_get_contents($this->fileManager->getAbsolutePath($file)));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function metadataChunks(): iterable
+    {
+        yield 'EXIF' => ['EXIF'];
+        yield 'XMP' => ['XMP '];
     }
 
     public function testAWideWebpIsBroughtDownToTheMaximumWidth(): void
