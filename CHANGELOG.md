@@ -1,5 +1,34 @@
 # Release notes for blog-bundle
 
+## v2.3.0 - 2026-12-31
+
+No input or address handled below ends in a 500 error any more, and a deletion always asks first.
+
+### Fixes
+
+- **Emptied fields.** Clearing the title or the content of a saved article, or the name of a category or tag, brings the form back with its message. So do an empty language, and a title without any letter or digit.
+- **Oversized numbers.** An identifier or a `?page` beyond the integer of the database answers 404, in the admin and on the public list.
+- **Public filters.** `?category` and `?tag` answer 404 to a text that is not valid UTF-8, which PostgreSQL refuses.
+- **Expired page.** An action sent with an expired token changes nothing and says so on the page it goes back to, instead of a bare 403. An article sent from an expired page comes back in its form with its text and the reason. A request above `post_max_size` gets a message of its own.
+- **Deletion confirmation.** The question is asked by an inline script placed before the first button. It came from a module, which arrives after the buttons: on a slow network, the deletion left unasked.
+- **Form sent twice.** A double click on a creation form created two articles, the second under a `-2` slug. The second request creates nothing and says so. A slug taken by a simultaneous request comes back as a form error.
+- **Refused edits.** An invalid slug typed on a published article no longer breaks its edit page.
+- **Unreadable cover.** A cover that cannot be decoded, or that the storage refuses, is reported on the saved article.
+- **Long term names.** The slug built from the name of a category or tag always fits its column.
+
+### Upgrading
+
+No migration and no configuration change.
+
+- **Content Security Policy.** The confirmation script carries the nonce of `mulertech/csp-bundle`. A site with a CSP of its own and without that bundle must allow this script, by its hash or by overriding `@MulerTechBlog/admin/_confirm.html.twig`: a policy blocking it lets every deletion through unasked.
+  
+- **Overridden templates.** A site replacing `admin/edit.html.twig` or `admin/terms.html.twig` entirely, without extending the bundle's, must include `@MulerTechBlog/admin/_confirm.html.twig` before its first form: `admin.js` no longer asks the question. One replacing `admin/_form.html.twig` or `admin/term_edit.html.twig` adds `{{ form_errors(form) }}`, which shows why an expired form was refused.
+  
+- **Tests of the site.** An invalid token on an admin action answers with a redirect and an error flash message, no longer with a 403.
+  
+  composer update mulertech/blog-bundle
+  
+
 ## v2.2.1 - 2026-12-24
 
 A WebP image attached to an article no longer keeps its metadata, which tell where a photo was taken: one carrying EXIF or XMP data is encoded again without them. Other WebP images within the maximum width are still stored as sent.
@@ -130,6 +159,7 @@ The excerpt and the AI label can be turned off, for a blog whose articles are al
   mulertech_blog:
       excerpt: false
       ai_label: false
+  
   
   
   
