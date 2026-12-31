@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace MulerTech\BlogBundle\Tests\Controller;
 
+use Doctrine\ORM\Event\OnFlushEventArgs;
+use Doctrine\ORM\Events;
+use MulerTech\BlogBundle\Entity\AbstractBlogPost;
+use MulerTech\BlogBundle\Entity\AbstractBlogTerm;
 use Symfony\Bridge\Twig\Extension\CsrfExtension;
 use Symfony\Bridge\Twig\Extension\CsrfRuntime;
 use Symfony\Bridge\Twig\Extension\FormExtension;
@@ -102,6 +106,45 @@ abstract class AdminPageTestCase extends PublicPageTestCase
     {
         /** @var list<string> */
         return $this->session?->getFlashBag()->peek($type) ?? [];
+    }
+
+    /**
+     * Another request saves the same slug once this one has found it free.
+     */
+    protected function takeSlugWhileSaving(string $table): void
+    {
+        $this->entityManager->getEventManager()->addEventListener(Events::onFlush, new readonly class($table) {
+            public function __construct(private string $table)
+            {
+            }
+
+            public function onFlush(OnFlushEventArgs $event): void
+            {
+                foreach ($event->getObjectManager()->getUnitOfWork()->getScheduledEntityInsertions() as $entity) {
+                    \assert($entity instanceof AbstractBlogPost || $entity instanceof AbstractBlogTerm);
+                    $row = ['slug' => $entity->getSlug(), 'locale' => $entity->getLocale(), 'translation_group' => 'other'];
+                    $row += $entity instanceof AbstractBlogTerm ? ['name' => 'Autre'] : ['title' => 'Autre', 'content' => '', 'is_published' => 0, 'reading_time' => 0, 'view_count' => 0, 'created_at' => '2026-01-01 00:00:00'];
+                    $event->getObjectManager()->getConnection()->insert($this->table, $row);
+                }
+            }
+        });
+    }
+
+    /**
+     * What a browser sends along with the fields filled in.
+     *
+     * @return array<string, string>
+     */
+    protected function hiddenFields(Crawler $page): array
+    {
+        $fields = [];
+
+        foreach ($page->filter('form input[type=hidden]') as $input) {
+            \assert($input instanceof \DOMElement);
+            $fields[(string) preg_replace('/^\w+\[(\w+)\]$/', '$1', $input->getAttribute('name'))] = $input->getAttribute('value');
+        }
+
+        return $fields;
     }
 
     protected function crawl(Response $response): Crawler

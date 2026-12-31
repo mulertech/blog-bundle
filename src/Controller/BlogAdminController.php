@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace MulerTech\BlogBundle\Controller;
 
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use MulerTech\BlogBundle\Entity\AbstractBlogPost;
 use MulerTech\BlogBundle\Exception\ImageUnreadable;
+use MulerTech\BlogBundle\Form\SubmissionLedger;
+use MulerTech\BlogBundle\Form\SubmissionTokenType;
 use MulerTech\BlogBundle\Repository\BlogPostRepository;
 use MulerTech\BlogBundle\Repository\BlogTermRepository;
+use MulerTech\BlogBundle\Routing\RouteId;
 use MulerTech\BlogBundle\Service\BlogMediaManager;
 use MulerTech\BlogBundle\Service\BlogPostPublisher;
 use MulerTech\BlogBundle\Service\SlugGenerator;
@@ -23,12 +27,10 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
-use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 use Twig\Environment;
@@ -42,6 +44,8 @@ use Twig\Environment;
  */
 final readonly class BlogAdminController
 {
+    use ActionTokenTrait;
+
     /**
      * @param class-string<AbstractBlogPost> $postClass
      * @param class-string                   $postFormType
@@ -75,14 +79,15 @@ final readonly class BlogAdminController
     public function index(Request $request): Response
     {
         $this->denyUnlessAdmin();
-        $number = $request->query->getString('page', '1');
+        $typed = $request->query->getString('page', '1');
+        $number = RouteId::parse($typed);
 
-        if (1 !== preg_match('/^[1-9]\d*$/', $number)) {
-            throw new NotFoundHttpException(sprintf('"%s" is not a page number.', $number));
+        if (null === $number) {
+            throw new NotFoundHttpException(sprintf('"%s" is not a page number.', $typed));
         }
 
         $search = trim($request->query->getString('q'));
-        $page = $this->repository->paginateAll(max(1, (int) $number), $search);
+        $page = $this->repository->paginateAll($number, $search);
 
         if (!$page->exists()) {
             throw new NotFoundHttpException(sprintf('The admin list has %d pages, not %d.', $page->pageCount, $page->number));
@@ -106,12 +111,19 @@ final readonly class BlogAdminController
 
         $original = $this->startTranslation($request, $post);
         $form = $this->form($post, $request, $original);
+        $ledger = new SubmissionLedger($request->getSession());
+        $createdId = $form->isSubmitted() ? $ledger->createdId($form) : null;
 
-        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $post) && $this->termsMatchLanguage($form, $post) && $this->joinTranslationGroup($form, $post)) {
-            $this->entityManager->persist($post);
-            $this->entityManager->flush();
-            $this->saveCover($form, $post);
+        if (null !== $createdId && null !== $created = $this->repository->find($createdId)) {
+            $this->flash($request, 'error', 'admin.flash.already_recorded');
+
+            return $this->redirectToEdit($created);
+        }
+
+        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $post) && $this->termsMatchLanguage($form, $post) && $this->joinTranslationGroup($form, $post) && $this->save($form, $post)) {
+            $ledger->record($form, (int) $post->getId());
             $this->flash($request, 'success', 'admin.flash.created');
+            $this->saveCover($request, $form, $post);
 
             return $this->redirectToEdit($post);
         }
@@ -123,29 +135,35 @@ final readonly class BlogAdminController
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
+        $savedSlug = $post->getSlug();
         $form = $this->form($post, $request, $this->isMultilingual() ? ($this->repository->findVersions($post)[0] ?? null) : null);
 
-        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $post) && $this->termsMatchLanguage($form, $post) && $this->joinTranslationGroup($form, $post)) {
-            $this->entityManager->flush();
-
+        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $post) && $this->termsMatchLanguage($form, $post) && $this->joinTranslationGroup($form, $post) && $this->save($form, $post)) {
             if ($form->has('removeFeaturedImage') && true === $form->get('removeFeaturedImage')->getData()) {
                 $this->mediaManager->removeCover($post);
             }
 
-            $this->saveCover($form, $post);
             $this->flash($request, 'success', 'admin.flash.updated');
+            $this->saveCover($request, $form, $post);
 
             return $this->redirectToEdit($post);
         }
 
-        return $this->render('edit', ['post' => $post, 'form' => $form->createView()], $form->isSubmitted() ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_OK);
+        $view = $form->createView();
+        // The page links to the article at its saved address: the one refused may be none.
+        $post->setSlug($savedSlug);
+
+        return $this->render('edit', ['post' => $post, 'form' => $view], $form->isSubmitted() ? Response::HTTP_UNPROCESSABLE_ENTITY : Response::HTTP_OK);
     }
 
     public function delete(Request $request, int $id): Response
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
-        $this->denyUnlessValidToken($request, 'mulertech_blog_delete_'.$id);
+
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_delete_'.$id)) {
+            return $this->redirectToEdit($post);
+        }
 
         $this->mediaManager->delete($post);
         $this->flash($request, 'success', 'admin.flash.deleted');
@@ -157,7 +175,10 @@ final readonly class BlogAdminController
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
-        $this->denyUnlessValidToken($request, 'mulertech_blog_publish_'.$id);
+
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_publish_'.$id)) {
+            return $this->redirectToEdit($post);
+        }
 
         $this->publisher->publish($post);
         $this->flash($request, 'success', 'admin.flash.published');
@@ -172,7 +193,11 @@ final readonly class BlogAdminController
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
-        $this->denyUnlessValidToken($request, 'mulertech_blog_publish_'.$id);
+
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_publish_'.$id)) {
+            return $this->redirectToEdit($post);
+        }
+
         $value = $request->request->getString('published_at');
         $at = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i', $value);
 
@@ -198,7 +223,10 @@ final readonly class BlogAdminController
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
-        $this->denyUnlessValidToken($request, 'mulertech_blog_publish_'.$id);
+
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_publish_'.$id)) {
+            return $this->redirectToEdit($post);
+        }
 
         $this->publisher->unpublish($post);
         $this->flash($request, 'success', 'admin.flash.unpublished');
@@ -210,7 +238,11 @@ final readonly class BlogAdminController
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
-        $this->denyUnlessValidToken($request, 'mulertech_blog_files_'.$id);
+
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_files_'.$id)) {
+            return $this->redirectToEdit($post);
+        }
+
         $file = $request->files->get('file');
 
         if (!$file instanceof UploadedFile) {
@@ -233,7 +265,11 @@ final readonly class BlogAdminController
     {
         $this->denyUnlessAdmin();
         $post = $this->post($id);
-        $this->denyUnlessValidToken($request, 'mulertech_blog_files_'.$id);
+
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_files_'.$id)) {
+            return $this->redirectToEdit($post);
+        }
+
         $file = $this->attachedFile($post, $fileId);
 
         $this->mediaManager->detach($post, $file);
@@ -271,7 +307,7 @@ final readonly class BlogAdminController
             return null;
         }
 
-        $original = 1 === preg_match('/^[1-9]\d*$/', $id) ? $this->repository->find((int) $id) : null;
+        $original = null !== ($originalId = RouteId::parse($id)) ? $this->repository->find($originalId) : null;
 
         if (null === $original) {
             throw new NotFoundHttpException(sprintf('No article %s to translate.', $id));
@@ -303,6 +339,11 @@ final readonly class BlogAdminController
             'translation_candidates' => $this->isMultilingual() ? $this->repository->findTranslationCandidates($post) : null,
             'translation_of' => $translationOf,
         ]);
+
+        if (null === $post->getId()) {
+            $form->add(SubmissionTokenType::FIELD, SubmissionTokenType::class);
+        }
+
         $form->handleRequest($request);
 
         return $form;
@@ -319,15 +360,48 @@ final readonly class BlogAdminController
         $slug = $form->get('slug')->getData();
 
         if (!\is_string($slug) || '' === $slug) {
-            $post->setSlug($this->slugGenerator->generate($post));
+            try {
+                $post->setSlug($this->slugGenerator->generate($post));
+            } catch (\InvalidArgumentException) {
+                $form->get('title')->addError(new FormError($this->translator->trans('mulertech_blog.title.no_slug', [], 'validators')));
+
+                return false;
+            }
 
             return true;
         }
 
-        if ($this->repository->isSlugTaken($slug, $post->getLocale(), $post->getId())) {
-            $form->get('slug')->addError(new FormError($this->translator->trans('mulertech_blog.slug.taken', ['%slug%' => $slug], 'validators')));
+        return !$this->refuseTakenSlug($form, $post);
+    }
 
+    /**
+     * @param FormInterface<AbstractBlogPost> $form
+     */
+    private function refuseTakenSlug(FormInterface $form, AbstractBlogPost $post): bool
+    {
+        if (!$this->repository->isSlugTaken($post->getSlug(), $post->getLocale(), $post->getId())) {
             return false;
+        }
+
+        $form->get('slug')->addError(new FormError($this->translator->trans('mulertech_blog.slug.taken', ['%slug%' => $post->getSlug()], 'validators')));
+
+        return true;
+    }
+
+    /**
+     * Another request may take the slug once this one has found it free: the database then
+     * refuses this one, and the form comes back with its text. A constraint of the site's own
+     * is not a taken slug, and stays an error.
+     *
+     * @param FormInterface<AbstractBlogPost> $form
+     */
+    private function save(FormInterface $form, AbstractBlogPost $post): bool
+    {
+        try {
+            $this->entityManager->persist($post);
+            $this->entityManager->flush();
+        } catch (UniqueConstraintViolationException $exception) {
+            return $this->refuseTakenSlug($form, $post) ? false : throw $exception;
         }
 
         return true;
@@ -396,14 +470,23 @@ final readonly class BlogAdminController
     }
 
     /**
+     * The article is saved by then: a cover refused leaves it without, or with the one it
+     * had, and says so.
+     *
      * @param FormInterface<AbstractBlogPost> $form
      */
-    private function saveCover(FormInterface $form, AbstractBlogPost $post): void
+    private function saveCover(Request $request, FormInterface $form, AbstractBlogPost $post): void
     {
         $cover = $form->get('featuredImage')->getData();
 
-        if ($cover instanceof UploadedFile) {
+        if (!$cover instanceof UploadedFile) {
+            return;
+        }
+
+        try {
             $this->mediaManager->setCover($post, $cover);
+        } catch (FileRejected|ImageUnreadable $exception) {
+            $this->flash($request, 'error', 'admin.flash.file_refused', ['%name%' => $cover->getClientOriginalName(), '%reason%' => $exception->getMessage()]);
         }
     }
 
@@ -422,25 +505,6 @@ final readonly class BlogAdminController
     {
         if (!$this->authorizationChecker->isGranted($this->adminRole)) {
             throw new AccessDeniedException(sprintf('The blog administration requires %s.', $this->adminRole));
-        }
-    }
-
-    private function denyUnlessValidToken(Request $request, string $id): void
-    {
-        if (!$this->csrfTokenManager->isTokenValid(new CsrfToken($id, $request->request->getString('_token')))) {
-            throw new AccessDeniedException(sprintf('Invalid CSRF token for %s.', $id));
-        }
-    }
-
-    /**
-     * @param array<string, string> $parameters
-     */
-    private function flash(Request $request, string $type, string $message, array $parameters = []): void
-    {
-        $session = $request->getSession();
-
-        if ($session instanceof FlashBagAwareSessionInterface) {
-            $session->getFlashBag()->add($type, $this->translator->trans($message, $parameters, 'MulerTechBlogBundle'));
         }
     }
 

@@ -16,6 +16,7 @@ use MulerTech\BlogBundle\Tests\Fixtures\Entity\File;
 use MulerTech\BlogBundle\Tests\Fixtures\ExtendedBlogPostType;
 use MulerTech\BlogBundle\Tests\Fixtures\InMemoryFileManager;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bridge\Twig\Extension\CsrfExtension;
 use Symfony\Bridge\Twig\Extension\CsrfRuntime;
 use Symfony\Bridge\Twig\Extension\FormExtension;
@@ -130,6 +131,7 @@ final class BlogAdminControllerTest extends AdminPageTestCase
     {
         yield 'not a number' => ['deux'];
         yield 'beyond the last' => ['2'];
+        yield 'beyond any integer' => ['99999999999999999999'];
     }
 
     public function testTheCreationFormHoldsTheSharedFields(): void
@@ -201,6 +203,118 @@ final class BlogAdminControllerTest extends AdminPageTestCase
         self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
         self::assertStringContainsString('Le titre est obligatoire.', (string) $response->getContent());
         self::assertStringContainsString('Le contenu est obligatoire.', (string) $response->getContent());
+    }
+
+    /**
+     * A creation leaves the property unset, an edition writes the emptied field to it.
+     */
+    #[DataProvider('emptiedFields')]
+    public function testEmptyingARequiredFieldOfASavedArticleIsRefused(string $field, string $message): void
+    {
+        $post = $this->post('Bienvenue');
+
+        $response = $this->controller(locales: ['fr', 'en'])->edit($this->submit([...['title' => 'Bienvenue', 'slug' => 'bienvenue', 'content' => 'Texte.', 'locale' => 'fr'], $field => '']), (int) $post->getId());
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString($message, (string) $response->getContent());
+        $this->entityManager->clear();
+        self::assertSame(['Bienvenue', 'Contenu.', 'fr'], [$this->onlyPost()->getTitle(), $this->onlyPost()->getContent(), $this->onlyPost()->getLocale()]);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function emptiedFields(): iterable
+    {
+        yield 'title' => ['title', 'Le titre est obligatoire.'];
+        yield 'content' => ['content', 'Le contenu est obligatoire.'];
+        yield 'locale' => ['locale', 'La langue est obligatoire.'];
+    }
+
+    public function testAnArticleWithoutLanguageIsRefused(): void
+    {
+        $response = $this->controller(locales: ['fr', 'en'])->new($this->submit(['title' => 'Bienvenue', 'content' => 'Texte.', 'locale' => '']));
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString('La langue est obligatoire.', (string) $response->getContent());
+    }
+
+    public function testATitleWithoutLetterNorDigitIsRefused(): void
+    {
+        $response = $this->controller()->new($this->submit(['title' => '!!!', 'content' => 'Texte.']));
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString('Le titre doit contenir au moins une lettre ou un chiffre', $this->crawl($response)->filter('input[name="blog_post[title]"]')->ancestors()->first()->text());
+    }
+
+    /**
+     * The page of a refused edition still links to the public page: at its saved address,
+     * the one typed being no address at all.
+     */
+    #[TestWith(['a/b', 'Bienvenue'])]
+    #[TestWith(['', ''])]
+    public function testARefusedEditionOfAPublishedArticleKeepsTheLinkToItsPage(string $slug, string $title): void
+    {
+        $post = $this->post('Bienvenue');
+
+        $response = $this->controller()->edit($this->submit(['title' => $title, 'slug' => $slug, 'content' => 'Texte.']), (int) $post->getId());
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        $page = $this->crawl($response);
+        self::assertSame('/fr/blog/bienvenue', $page->selectLink('Voir l\'article')->attr('href'));
+        self::assertSame($slug, (string) $page->filter('input[name="blog_post[slug]"]')->attr('value'));
+    }
+
+    /**
+     * Its header is whole, so its size is read: only decoding it fails. The article is saved
+     * by then, and sending the form again would write a second one.
+     */
+    public function testACoverThatCannotBeDecodedSaysSoOnTheSavedArticle(): void
+    {
+        $cover = $this->png('coupée.png', 1200, 675);
+        file_put_contents($cover->getPathname(), substr((string) file_get_contents($cover->getPathname()), 0, 60));
+
+        $response = $this->controller()->new($this->submit(['title' => 'Illustré', 'content' => 'Texte.'], ['featuredImage' => $cover]));
+
+        self::assertSame('/admin/blog/'.$this->onlyPost()->getId(), $this->redirect($response));
+        self::assertNull($this->onlyPost()->getFeaturedImage());
+        self::assertStringContainsString('« coupée.png » n\'a pas pu être joint', implode($this->flashes('error')));
+    }
+
+    public function testAFormSentTwiceCreatesOneArticle(): void
+    {
+        $page = $this->crawl($this->controller()->new($this->request()));
+        $fields = ['title' => 'Bienvenue', 'content' => 'Texte.', ...$this->hiddenFields($page)];
+
+        $this->controller()->new($this->submit($fields));
+        $response = $this->controller()->new($this->submit($fields));
+
+        self::assertSame('/admin/blog/'.$this->onlyPost()->getId(), $this->redirect($response));
+        self::assertSame(['Ce formulaire a déjà été enregistré : le second envoi n\'a rien ajouté ni modifié.'], $this->flashes('error'));
+    }
+
+    public function testTwoFormsWithTheSameTitleCreateTwoArticles(): void
+    {
+        foreach ([1, 2] as $ignored) {
+            $page = $this->crawl($this->controller()->new($this->request()));
+            $this->controller()->new($this->submit(['title' => 'Bienvenue', 'content' => 'Texte.', ...$this->hiddenFields($page)]));
+        }
+
+        self::assertCount(2, $this->entityManager->getRepository(BlogPost::class)->findAll());
+    }
+
+    /**
+     * Two requests at once both find the slug free: the database refuses the second.
+     */
+    public function testASlugTakenWhileSavingIsRefusedKeepingTheText(): void
+    {
+        $this->takeSlugWhileSaving('blog_posts');
+
+        $response = $this->controller()->new($this->submit(['title' => 'Bienvenue', 'content' => 'Texte à garder.']));
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString('Le slug « bienvenue » est déjà pris dans cette langue.', (string) $response->getContent());
+        self::assertStringContainsString('Texte à garder.', (string) $response->getContent());
     }
 
     public function testASlugTypedByHandMustBeFreeInTheLanguage(): void
@@ -482,6 +596,14 @@ final class BlogAdminControllerTest extends AdminPageTestCase
         $this->controller(locales: ['fr', 'en'])->new($this->request(['translation_of' => '99', 'locale' => 'en']));
     }
 
+    public function testTranslatingAnIdentifierBeyondTheDatabaseAnswersNotFound(): void
+    {
+        $this->expectException(NotFoundHttpException::class);
+        $this->expectExceptionMessage('No article 99999999999 to translate.');
+
+        $this->controller(locales: ['fr', 'en'])->new($this->request(['translation_of' => '99999999999', 'locale' => 'en']));
+    }
+
     public function testTheListLeadsToTheCategoriesAndTags(): void
     {
         $page = $this->crawl($this->controller()->index($this->request()));
@@ -714,14 +836,32 @@ final class BlogAdminControllerTest extends AdminPageTestCase
      * @param \Closure(BlogAdminController, Request, int): Response $action
      */
     #[DataProvider('changes')]
-    public function testEveryChangeRequiresAValidToken(\Closure $action): void
+    public function testAChangeFromAnExpiredPageIsRefusedAndExplained(\Closure $action): void
+    {
+        $post = $this->post('Article', publishedAt: null);
+
+        $response = $action($this->controller(), $this->post_(['_token' => 'expired']), (int) $post->getId());
+
+        self::assertSame('/admin/blog/'.$post->getId(), $this->redirect($response));
+        self::assertSame(['La page a expiré, rien n\'a été modifié. Recommencez.'], $this->flashes('error'));
+        self::assertSame([], $this->flashes('success'));
+        self::assertNull($this->onlyPost()->getPublishedAt());
+    }
+
+    /**
+     * PHP drops every field of a request above `post_max_size`, the token included: an
+     * expired page would be the wrong cause to give.
+     */
+    public function testAFileAboveTheServerLimitIsNotPassedOffAsAnExpiredPage(): void
     {
         $post = $this->post('Article');
+        $request = $this->post_([]);
+        $request->headers->set('Content-Length', '99000000');
 
-        $this->expectException(AccessDeniedException::class);
-        $this->expectExceptionMessage('Invalid CSRF token');
+        $response = $this->controller()->addFile($request, (int) $post->getId());
 
-        $action($this->controller(), $this->post_(['_token' => 'forged']), (int) $post->getId());
+        self::assertSame('/admin/blog/'.$post->getId(), $this->redirect($response));
+        self::assertSame(['L\'envoi dépasse la taille acceptée par le serveur : rien n\'a été enregistré.'], $this->flashes('error'));
     }
 
     /**
@@ -732,6 +872,7 @@ final class BlogAdminControllerTest extends AdminPageTestCase
         yield 'delete' => [static fn (BlogAdminController $controller, Request $request, int $id): Response => $controller->delete($request, $id)];
         yield 'publish' => [static fn (BlogAdminController $controller, Request $request, int $id): Response => $controller->publish($request, $id)];
         yield 'unpublish' => [static fn (BlogAdminController $controller, Request $request, int $id): Response => $controller->unpublish($request, $id)];
+        yield 'schedule' => [static fn (BlogAdminController $controller, Request $request, int $id): Response => $controller->schedule($request, $id)];
         yield 'attach' => [static fn (BlogAdminController $controller, Request $request, int $id): Response => $controller->addFile($request, $id)];
         yield 'detach' => [static fn (BlogAdminController $controller, Request $request, int $id): Response => $controller->removeFile($request, $id, 1)];
     }

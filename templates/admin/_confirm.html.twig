@@ -1,0 +1,18 @@
+{#
+    Asks before the forms carrying `data-mulertech-blog-confirm` leave. In the page, ahead of
+    the first button, rather than in the admin module: a module arrives after the buttons,
+    and on a slow network the deletion would leave with no question asked. Kept on `window`,
+    so a page replaced by Turbo does not add a second listener asking twice.
+#}
+{% set nonce = mulertech_blog_csp_nonce() %}
+<script{% if nonce %} nonce="{{ nonce }}"{% endif %}>
+    if (!window.mulertechBlogConfirm) {
+        window.mulertechBlogConfirm = function (event) {
+            const message = event.target.dataset.mulertechBlogConfirm;
+            if (message && !window.confirm(message)) {
+                event.preventDefault();
+            }
+        };
+        document.addEventListener('submit', window.mulertechBlogConfirm);
+    }
+</script>

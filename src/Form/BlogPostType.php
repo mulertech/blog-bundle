@@ -38,6 +38,7 @@ class BlogPostType extends AbstractType
         $builder
             ->add('title', TextType::class, [
                 'label' => 'admin.form.title',
+                'empty_data' => '',
                 'constraints' => [new Assert\NotBlank(message: 'mulertech_blog.title.blank'), new Assert\Length(max: 255)],
             ])
             ->add('slug', TextType::class, [
@@ -57,6 +58,13 @@ class BlogPostType extends AbstractType
                 'label' => 'admin.form.locale',
                 'choices' => array_combine($locales, $locales),
                 'choice_translation_domain' => false,
+                'constraints' => [new Assert\NotBlank(message: 'mulertech_blog.locale.blank')],
+                // The property takes no null: an empty choice is left to the constraint.
+                'setter' => static function (AbstractBlogPost $post, ?string $locale): void {
+                    if (null !== $locale) {
+                        $post->setLocale($locale);
+                    }
+                },
             ]);
         }
 
@@ -80,6 +88,7 @@ class BlogPostType extends AbstractType
         $builder
             ->add('content', TextareaType::class, [
                 'label' => 'admin.form.content',
+                'empty_data' => '',
                 'constraints' => [new Assert\NotBlank(message: 'mulertech_blog.content.blank')],
             ])
             ->add('metaDescription', TextType::class, [

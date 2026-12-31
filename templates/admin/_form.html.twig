@@ -2,6 +2,8 @@
 {% set cover_height = constant('MulerTech\\BlogBundle\\Validator\\CoverDimensions::HEIGHT') %}
 {% form_theme form '@MulerTechBlog/form/theme.html.twig' %}
 {{ form_start(form, {attr: {class: 'space-y-6 rounded-xl bg-white p-6 shadow', novalidate: 'novalidate'}}) }}
+    {# What concerns no field in particular: an expired page, a request too large. #}
+    {{ form_errors(form) }}
     {{ form_row(form.title) }}
     {{ form_row(form.slug) }}
     {% if form.locale is defined %}{{ form_row(form.locale) }}{% endif %}

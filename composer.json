@@ -69,7 +69,7 @@
         "symfony/yaml": "^8.0"
     },
     "suggest": {
-        "mulertech/csp-bundle": "Adds its CSP nonce to the structured data script of the article page"
+        "mulertech/csp-bundle": "Adds its CSP nonce to the inline scripts: the structured data of the article page, the confirmation of the admin"
     },
     "autoload": {
         "psr-4": {

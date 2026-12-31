@@ -14,7 +14,7 @@ mulertech_blog_file:
     controller: mulertech_blog.controller.file
     methods: [GET]
     requirements:
-        id: '\d+'
+        id: !php/const MulerTech\BlogBundle\Routing\RouteId::PATTERN
 
 mulertech_blog_show:
     path: /{slug}

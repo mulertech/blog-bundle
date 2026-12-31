@@ -1,6 +1,9 @@
 mulertech_blog:
     title:
         blank: Le titre est obligatoire.
+        no_slug: 'Le titre doit contenir au moins une lettre ou un chiffre, dont son adresse est tirée.'
+    locale:
+        blank: La langue est obligatoire.
     content:
         blank: Le contenu est obligatoire.
     slug:

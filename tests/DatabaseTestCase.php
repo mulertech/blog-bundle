@@ -21,6 +21,7 @@ use MulerTech\BlogBundle\Tests\Fixtures\Entity\BlogPost;
 use MulerTech\BlogBundle\Tests\Fixtures\Entity\BlogCategory;
 use MulerTech\BlogBundle\Tests\Fixtures\Entity\BlogTag;
 use MulerTech\BlogBundle\Tests\Fixtures\Entity\File;
+use MulerTech\BlogBundle\Tests\Fixtures\PostgresRefusals;
 use MulerTech\FileBundle\Model\FileInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -52,6 +53,7 @@ abstract class DatabaseTestCase extends TestCase
         ]));
         $configuration->setNamingStrategy(new UnderscoreNamingStrategy(\CASE_LOWER, true));
         $configuration->enableNativeLazyObjects(true);
+        $configuration->setMiddlewares([new PostgresRefusals()]);
 
         $resolveTargetEntities = new ResolveTargetEntityListener();
         $resolveTargetEntities->addResolveTargetEntity(FileInterface::class, File::class, []);

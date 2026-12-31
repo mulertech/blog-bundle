@@ -184,11 +184,3 @@ document.addEventListener('click', function (event) {
     editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
     editor.dispatchEvent(new Event('input', { bubbles: true }));
 });
-
-// --- Confirmation --------------------------------------------------------------------------
-document.addEventListener('submit', function (event) {
-    const message = event.target.dataset.mulertechBlogConfirm;
-    if (message && !window.confirm(message)) {
-        event.preventDefault();
-    }
-});

@@ -247,6 +247,47 @@ final class BlogTest extends FunctionalTestCase
     }
 
     /**
+     * Asked by a script of the page itself, under the nonce of the site's policy: the module
+     * arrives after the buttons, and a deletion would leave with no question asked.
+     */
+    public function testTheConfirmationIsReadyBeforeAnyButtonOfTheEditPage(): void
+    {
+        $article = $this->publishedWithCover('Illustré');
+
+        $page = $this->client->request('GET', '/admin/blog/'.$article->getId());
+        $script = $page->filterXPath('//script[not(@src) and not(@type) and following::form]');
+
+        self::assertCount(1, $page->filter('form[data-mulertech-blog-confirm]'));
+        self::assertStringContainsString('mulertechBlogConfirm', $script->text(''));
+        self::assertStringContainsString("'nonce-".$script->attr('nonce')."'", (string) $this->client->getResponse()->headers->get('Content-Security-Policy'));
+        self::assertStringNotContainsString('mulertechBlogConfirm', (string) file_get_contents(\dirname(__DIR__, 2).'/assets/admin.js'), 'the question would be asked twice');
+    }
+
+    /**
+     * An article written for longer than the session lasts: the text comes back with the
+     * reason, and sending it again saves it.
+     */
+    public function testAnArticleSentFromAnExpiredPageIsKeptAndExplained(): void
+    {
+        $this->client->loginUser(new Editor());
+        $form = $this->client->request('GET', '/admin/blog/new')->selectButton('Enregistrer')->form([
+            'blog_post[title]' => 'Longuement rédigé',
+            'blog_post[content]' => 'Un texte à ne pas perdre.',
+            'blog_post[_token]' => 'expired',
+        ]);
+
+        $page = $this->client->submit($form);
+
+        self::assertResponseStatusCodeSame(Response::HTTP_UNPROCESSABLE_ENTITY);
+        self::assertSelectorTextContains('form[name=blog_post]', 'Le jeton CSRF est invalide');
+        self::assertSame('Un texte à ne pas perdre.', $page->filter('#blog_post_content')->text());
+
+        $this->client->submit($page->selectButton('Enregistrer')->form());
+        self::assertResponseRedirects();
+        self::assertSame('Longuement rédigé', $this->article()->getTitle());
+    }
+
+    /**
      * A site rewords a label in its own translations, without touching the templates.
      */
     public function testTheSiteLabelsTakePrecedenceOverTheBundleOnes(): void

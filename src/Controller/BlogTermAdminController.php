@@ -4,23 +4,25 @@ declare(strict_types=1);
 
 namespace MulerTech\BlogBundle\Controller;
 
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use MulerTech\BlogBundle\Entity\AbstractBlogCategory;
 use MulerTech\BlogBundle\Entity\AbstractBlogTerm;
+use MulerTech\BlogBundle\Form\SubmissionLedger;
+use MulerTech\BlogBundle\Form\SubmissionTokenType;
 use MulerTech\BlogBundle\Repository\BlogPostRepository;
 use MulerTech\BlogBundle\Repository\BlogTermRepository;
+use MulerTech\BlogBundle\Routing\RouteId;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormFactoryInterface;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
-use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\String\Slugger\AsciiSlugger;
 use Symfony\Contracts\Translation\TranslatorInterface;
@@ -33,6 +35,14 @@ use Twig\Environment;
  */
 final readonly class BlogTermAdminController
 {
+    use ActionTokenTrait;
+
+    /**
+     * That of the column: a letter such as `ß` takes two in a slug, so a name that fits its
+     * own column can yield a longer one.
+     */
+    private const int SLUG_LENGTH = 255;
+
     /**
      * @param 'category'|'tag' $kind
      * @param class-string     $formType
@@ -83,10 +93,17 @@ final readonly class BlogTermAdminController
 
         $original = $this->startTranslation($request, $term);
         $form = $this->form($term, $request, $original);
+        $ledger = new SubmissionLedger($request->getSession());
+        $createdId = $form->isSubmitted() ? $ledger->createdId($form) : null;
 
-        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $term) && $this->joinTranslationGroup($form, $term)) {
-            $this->entityManager->persist($term);
-            $this->entityManager->flush();
+        if (null !== $createdId && null !== $this->terms->find($createdId)) {
+            $this->flash($request, 'error', 'admin.flash.already_recorded');
+
+            return $this->redirectToIndex();
+        }
+
+        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $term) && $this->joinTranslationGroup($form, $term) && $this->save($form, $term)) {
+            $ledger->record($form, (int) $term->getId());
             $this->flash($request, 'success', 'admin.terms.flash.created', ['%name%' => $term->getName()]);
 
             return $this->redirectToIndex();
@@ -101,8 +118,7 @@ final readonly class BlogTermAdminController
         $term = $this->term($id);
         $form = $this->form($term, $request, $this->isMultilingual() ? ($this->terms->findVersions($term)[0] ?? null) : null);
 
-        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $term) && $this->joinTranslationGroup($form, $term)) {
-            $this->entityManager->flush();
+        if ($form->isSubmitted() && $form->isValid() && $this->assignSlug($form, $term) && $this->joinTranslationGroup($form, $term) && $this->save($form, $term)) {
             $this->flash($request, 'success', 'admin.terms.flash.updated', ['%name%' => $term->getName()]);
 
             return $this->redirectToIndex();
@@ -120,8 +136,8 @@ final readonly class BlogTermAdminController
         $this->denyUnlessAvailable();
         $term = $this->term($id);
 
-        if (!$this->csrfTokenManager->isTokenValid(new CsrfToken('mulertech_blog_'.$this->kind.'_delete_'.$id, $request->request->getString('_token')))) {
-            throw new AccessDeniedException(sprintf('Invalid CSRF token for the deletion of %s %d.', $this->kind, $id));
+        if (!$this->acceptsActionToken($request, 'mulertech_blog_'.$this->kind.'_delete_'.$id)) {
+            return $this->redirectToIndex();
         }
 
         $count = $this->posts->countFiledUnder($term);
@@ -150,7 +166,7 @@ final readonly class BlogTermAdminController
             return null;
         }
 
-        $original = 1 === preg_match('/^[1-9]\d*$/', $id) ? $this->terms->find((int) $id) : null;
+        $original = null !== ($originalId = RouteId::parse($id)) ? $this->terms->find($originalId) : null;
 
         if (null === $original) {
             throw new NotFoundHttpException(sprintf('No %s %s to translate.', $this->kind, $id));
@@ -182,6 +198,11 @@ final readonly class BlogTermAdminController
             'translation_candidates' => $candidates,
             'translation_of' => $translationOf,
         ]);
+
+        if (null === $term->getId()) {
+            $form->add(SubmissionTokenType::FIELD, SubmissionTokenType::class);
+        }
+
         $form->handleRequest($request);
 
         return $form;
@@ -196,8 +217,7 @@ final readonly class BlogTermAdminController
     private function assignSlug(FormInterface $form, AbstractBlogTerm $term): bool
     {
         $typed = $form->get('slug')->getData();
-        $slug = \is_string($typed) && '' !== $typed ? $typed : new AsciiSlugger()->slug($term->getName())->lower()->toString();
-        $field = $slug === $typed ? 'slug' : 'name';
+        $slug = \is_string($typed) && '' !== $typed ? $typed : new AsciiSlugger()->slug($term->getName())->lower()->truncate(self::SLUG_LENGTH)->trim('-')->toString();
 
         if ('' === $slug) {
             $form->get('name')->addError(new FormError($this->translator->trans('mulertech_blog.slug.format', [], 'validators')));
@@ -205,13 +225,41 @@ final readonly class BlogTermAdminController
             return false;
         }
 
-        if ($this->terms->isSlugTaken($slug, $term->getLocale(), $term->getId())) {
-            $form->get($field)->addError(new FormError($this->translator->trans('mulertech_blog.term.slug_taken', ['%slug%' => $slug], 'validators')));
+        $term->setSlug($slug);
 
+        return !$this->refuseTakenSlug($form, $term);
+    }
+
+    /**
+     * @param FormInterface<AbstractBlogTerm> $form
+     */
+    private function refuseTakenSlug(FormInterface $form, AbstractBlogTerm $term): bool
+    {
+        if (!$this->terms->isSlugTaken($term->getSlug(), $term->getLocale(), $term->getId())) {
             return false;
         }
 
-        $term->setSlug($slug);
+        $field = $term->getSlug() === $form->get('slug')->getData() ? 'slug' : 'name';
+        $form->get($field)->addError(new FormError($this->translator->trans('mulertech_blog.term.slug_taken', ['%slug%' => $term->getSlug()], 'validators')));
+
+        return true;
+    }
+
+    /**
+     * Another request may take the slug once this one has found it free: the database then
+     * refuses this one, and the form comes back. A constraint of the site's own is not a
+     * taken slug, and stays an error.
+     *
+     * @param FormInterface<AbstractBlogTerm> $form
+     */
+    private function save(FormInterface $form, AbstractBlogTerm $term): bool
+    {
+        try {
+            $this->entityManager->persist($term);
+            $this->entityManager->flush();
+        } catch (UniqueConstraintViolationException $exception) {
+            return $this->refuseTakenSlug($form, $term) ? false : throw $exception;
+        }
 
         return true;
     }
@@ -268,18 +316,6 @@ final readonly class BlogTermAdminController
 
         if (!$this->terms->isEnabled()) {
             throw new NotFoundHttpException(sprintf('The blog has no %s: set mulertech_blog.%s_class to enable them.', 'category' === $this->kind ? 'categories' : 'tags', $this->kind));
-        }
-    }
-
-    /**
-     * @param array<string, string> $parameters
-     */
-    private function flash(Request $request, string $type, string $message, array $parameters = []): void
-    {
-        $session = $request->getSession();
-
-        if ($session instanceof FlashBagAwareSessionInterface) {
-            $session->getFlashBag()->add($type, $this->translator->trans($message, $parameters, 'MulerTechBlogBundle'));
         }
     }
 

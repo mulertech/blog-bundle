@@ -157,6 +157,9 @@ admin:
         add: Joindre
         unsaved_warning: Joindre ou retirer un fichier recharge la page sans enregistrer les modifications du formulaire.
     flash:
+        expired: La page a expiré, rien n'a été modifié. Recommencez.
+        request_too_large: 'L''envoi dépasse la taille acceptée par le serveur : rien n''a été enregistré.'
+        already_recorded: 'Ce formulaire a déjà été enregistré : le second envoi n''a rien ajouté ni modifié.'
         created: Article créé.
         updated: Article enregistré.
         deleted: Article supprimé.

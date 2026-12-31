@@ -3,6 +3,7 @@
 {% block title %}{{ (post.id ? 'admin.edit' : 'admin.new')|trans({}, 'MulerTechBlogBundle') }}{% endblock %}
 
 {% block body %}
+    {% include '@MulerTechBlog/admin/_confirm.html.twig' %}
     <div class="container mx-auto max-w-5xl px-4 py-8">
         <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
             <h1 class="text-3xl font-bold text-gray-900">{{ (post.id ? 'admin.edit' : 'admin.new')|trans({}, 'MulerTechBlogBundle') }}</h1>

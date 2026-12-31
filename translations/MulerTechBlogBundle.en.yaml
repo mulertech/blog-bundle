@@ -157,6 +157,9 @@ admin:
         add: Attach
         unsaved_warning: Attaching or removing a file reloads the page without saving the changes made in the form.
     flash:
+        expired: The page has expired, nothing was changed. Please try again.
+        request_too_large: 'The request exceeds the size the server accepts: nothing was saved.'
+        already_recorded: 'This form was already saved: sending it again added and changed nothing.'
         created: Article created.
         updated: Article saved.
         deleted: Article deleted.

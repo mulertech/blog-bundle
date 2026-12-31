@@ -177,6 +177,7 @@ final class BlogControllerTest extends PublicPageTestCase
         yield 'negative' => [['page' => '-1']];
         yield 'not a number' => [['page' => 'deux']];
         yield 'empty' => [['page' => '']];
+        yield 'beyond any integer' => [['page' => '99999999999999999999']];
     }
 
     public function testTheArticleShowsItsMarkdownContentFullWidth(): void
@@ -426,6 +427,8 @@ final class BlogControllerTest extends PublicPageTestCase
         yield 'unknown tag' => [['tag' => 'inconnu'], true];
         yield 'category of another language' => [['category' => 'hosting'], true];
         yield 'site without categories' => [['category' => 'hosting'], false];
+        yield 'category that is not UTF-8' => [['category' => "\xFF"], true];
+        yield 'tag that is not UTF-8' => [['tag' => "\xFF"], true];
     }
 
     /**
@@ -440,6 +443,13 @@ final class BlogControllerTest extends PublicPageTestCase
         $this->expectException(NotFoundHttpException::class);
 
         $this->index($query);
+    }
+
+    public function testASearchThatIsNotUtf8FindsNothing(): void
+    {
+        $this->post('Bienvenue');
+
+        self::assertCount(0, $this->index(['q' => "\xFF"])->filter('article'));
     }
 
     public function testBothPagesAnnounceTheFeedOfTheirLanguage(): void

@@ -144,9 +144,89 @@ final class BlogTermAdminControllerTest extends AdminPageTestCase
     {
         $tag = $this->tag('Sécurité');
 
-        $this->expectException(AccessDeniedException::class);
+        $response = $this->tagController()->delete($this->post_(['_token' => 'expired']), (int) $tag->getId());
 
-        $this->tagController()->delete($this->post_(['_token' => 'forged']), (int) $tag->getId());
+        self::assertSame('/admin/blog/tags', $this->redirect($response));
+        self::assertSame(['La page a expiré, rien n\'a été modifié. Recommencez.'], $this->flashes('error'));
+        self::assertNotNull($this->entityManager->find(BlogTag::class, $tag->getId()));
+    }
+
+    public function testEmptyingTheNameOfASavedTermIsRefused(): void
+    {
+        $tag = $this->tag('Sécurité');
+
+        $response = $this->tagController()->edit($this->submit(['name' => '', 'slug' => 'securite']), (int) $tag->getId());
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString('Le nom est obligatoire.', (string) $response->getContent());
+    }
+
+    public function testEmptyingTheLanguageOfASavedTermIsRefused(): void
+    {
+        $tag = $this->tag('Sécurité');
+
+        $response = $this->tagController(locales: ['fr', 'en'])->edit($this->submit(['name' => 'Sécurité', 'slug' => 'securite', 'locale' => '']), (int) $tag->getId());
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString('La langue est obligatoire.', (string) $response->getContent());
+    }
+
+    /**
+     * A letter such as `ß` takes two in a slug: a name that fits its column can yield a slug
+     * that does not.
+     */
+    public function testTheSlugOfALongNameFitsItsColumn(): void
+    {
+        $this->tagController()->new($this->submit(['name' => str_repeat('ß', 200), 'slug' => '']));
+
+        $tags = $this->entityManager->getRepository(BlogTag::class)->findAll();
+        self::assertCount(1, $tags);
+        self::assertLessThanOrEqual(255, \strlen($tags[0]->getSlug()));
+    }
+
+    public function testTranslatingAnIdentifierBeyondTheDatabaseAnswersNotFound(): void
+    {
+        $this->expectException(NotFoundHttpException::class);
+        $this->expectExceptionMessage('No tag 99999999999 to translate.');
+
+        $this->tagController(locales: ['fr', 'en'])->new($this->request(['translation_of' => '99999999999', 'locale' => 'en']));
+    }
+
+    public function testAFormSentTwiceCreatesOneTerm(): void
+    {
+        $page = $this->crawl($this->tagController()->new($this->request()));
+        $fields = ['name' => 'Sécurité', ...$this->hiddenFields($page)];
+
+        $this->tagController()->new($this->submit($fields));
+        $response = $this->tagController()->new($this->submit($fields));
+
+        self::assertSame('/admin/blog/tags', $this->redirect($response));
+        self::assertCount(1, $this->entityManager->getRepository(BlogTag::class)->findAll());
+        self::assertSame(['Ce formulaire a déjà été enregistré : le second envoi n\'a rien ajouté ni modifié.'], $this->flashes('error'));
+    }
+
+    public function testASlugTakenWhileSavingIsRefused(): void
+    {
+        $this->takeSlugWhileSaving($this->entityManager->getClassMetadata(BlogTag::class)->getTableName());
+
+        $response = $this->tagController()->new($this->submit(['name' => 'Sécurité']));
+
+        self::assertSame(Response::HTTP_UNPROCESSABLE_ENTITY, $response->getStatusCode());
+        self::assertStringContainsString('Le slug « securite » est déjà pris dans cette langue.', (string) $response->getContent());
+    }
+
+    /**
+     * A listener set by the module arrives after the buttons: on a slow network, a deletion
+     * would leave with no question asked.
+     */
+    public function testTheConfirmationIsReadyBeforeAnyButton(): void
+    {
+        $this->tag('Sécurité');
+
+        $page = $this->crawl($this->tagController()->index());
+
+        self::assertCount(1, $page->filter('form[data-mulertech-blog-confirm]'));
+        self::assertStringContainsString('mulertechBlogConfirm', $page->filterXPath('//script[not(@src) and not(@type) and following::form]')->text(''));
     }
 
     public function testAnUnknownTermAnswersNotFound(): void

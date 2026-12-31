@@ -29,6 +29,7 @@ class BlogTermType extends AbstractType
         $builder
             ->add('name', TextType::class, [
                 'label' => 'admin.terms.name',
+                'empty_data' => '',
                 'constraints' => [new Assert\NotBlank(message: 'mulertech_blog.term.name_blank'), new Assert\Length(max: 255)],
             ])
             ->add('slug', TextType::class, [
@@ -47,6 +48,13 @@ class BlogTermType extends AbstractType
                 'label' => 'admin.form.locale',
                 'choices' => array_combine($locales, $locales),
                 'choice_translation_domain' => false,
+                'constraints' => [new Assert\NotBlank(message: 'mulertech_blog.locale.blank')],
+                // The property takes no null: an empty choice is left to the constraint.
+                'setter' => static function (AbstractBlogTerm $term, ?string $locale): void {
+                    if (null !== $locale) {
+                        $term->setLocale($locale);
+                    }
+                },
             ]);
         }
 

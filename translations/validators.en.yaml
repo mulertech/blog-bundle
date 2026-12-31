@@ -1,6 +1,9 @@
 mulertech_blog:
     title:
         blank: The title is required.
+        no_slug: 'The title must hold at least one letter or digit, which its address is built from.'
+    locale:
+        blank: The language is required.
     content:
         blank: The content is required.
     slug:

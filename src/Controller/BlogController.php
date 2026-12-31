@@ -10,6 +10,7 @@ use MulerTech\BlogBundle\Entity\AbstractBlogTag;
 use MulerTech\BlogBundle\Entity\AbstractBlogTerm;
 use MulerTech\BlogBundle\Repository\BlogPostRepository;
 use MulerTech\BlogBundle\Repository\BlogTermRepository;
+use MulerTech\BlogBundle\Routing\RouteId;
 use MulerTech\BlogBundle\Seo\BlogPostSocialCardProvider;
 use MulerTech\BlogBundle\Service\PostUrlGenerator;
 use MulerTech\BlogBundle\Service\ViewCounter;
@@ -52,19 +53,20 @@ final readonly class BlogController
     public function index(Request $request): Response
     {
         $locale = $request->getLocale();
-        $number = $request->query->getString('page', '1');
+        $typed = $request->query->getString('page', '1');
+        $number = RouteId::parse($typed);
         $search = trim($request->query->getString('q'));
 
         // A page number that is not a positive integer is an address nobody links to.
-        if (1 !== preg_match('/^[1-9]\d*$/', $number)) {
-            throw new NotFoundHttpException(sprintf('"%s" is not a page number.', $number));
+        if (null === $number) {
+            throw new NotFoundHttpException(sprintf('"%s" is not a page number.', $typed));
         }
 
         $category = $this->filter($request, 'category', $this->categories, $locale);
         $tag = $this->filter($request, 'tag', $this->tags, $locale);
         \assert(null === $category || $category instanceof AbstractBlogCategory);
         \assert(null === $tag || $tag instanceof AbstractBlogTag);
-        $page = $this->repository->paginatePublished($locale, max(1, (int) $number), '' === $search ? null : $search, category: $category, tag: $tag);
+        $page = $this->repository->paginatePublished($locale, $number, '' === $search ? null : $search, category: $category, tag: $tag);
 
         if (!$page->exists()) {
             throw new NotFoundHttpException(sprintf('The blog has %d pages, not %d.', $page->pageCount, $page->number));
@@ -155,8 +157,10 @@ final readonly class BlogController
             throw new NotFoundHttpException(sprintf('The blog has no %s to filter by.', $parameter));
         }
 
-        return $terms->findBySlug($slug, $locale)
-            ?? throw new NotFoundHttpException(sprintf('No %s "%s" in "%s".', $parameter, $slug, $locale));
+        // PostgreSQL refuses a text that is not UTF-8 instead of finding nothing.
+        $term = mb_check_encoding($slug, 'UTF-8') ? $terms->findBySlug($slug, $locale) : null;
+
+        return $term ?? throw new NotFoundHttpException(sprintf('No %s "%s" in "%s".', $parameter, mb_scrub($slug, 'UTF-8'), $locale));
     }
 
     /**
